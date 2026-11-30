@@ -811,7 +811,9 @@ static inline void CG_AS_Register(void)
 	{	// coop: the host published the level's set names (G_ParsePrecaches), plus
 		// the current global set (worldspawn / trigger_ambient)
 		const char *name = CG_ConfigString( CS_AMBIENT_SET );
-		if ( name[0] )
+		// "default" is the worldspawn fallback for maps which deliberately
+		// have no global ambient set. It is not an entry in sound/sound.txt.
+		if ( name[0] && Q_stricmp( name, "default" ) )
 		{
 			cgi_AS_AddPrecacheEntry( name );
 		}
@@ -822,7 +824,10 @@ static inline void CG_AS_Register(void)
 			{
 				break;
 			}
-			cgi_AS_AddPrecacheEntry( name );
+			if ( Q_stricmp( name, "default" ) )
+			{
+				cgi_AS_AddPrecacheEntry( name );
+			}
 		}
 	}
 
@@ -1243,6 +1248,12 @@ static void CG_RegisterEffects( void )
 {
 	char	*effectName;
 	int		i, numFailed=0;
+
+	// Weather clouds and zones live in the renderer, outside cgame. Clear the
+	// previous map before replaying this map's persistent CS_WORLD_FX list;
+	// repeated level-select/co-op loads otherwise fill the fixed cloud array
+	// and later effects (notably acid rain) silently fail to start.
+	cgi_R_WorldEffectCommand( "clear" );
 
 	// Register external effects
 	for ( i = 1 ; i < MAX_FX ; i++ )
@@ -2091,6 +2102,7 @@ static void CG_GameStateReceived( void ) {
 	cgi_GetGameState( &cgs.gameState );
 
 	CG_ParseServerinfo();
+	CG_PrepareTabletopForMap( cgs.mapname );
 
 	// load the new map
 	cgs.media.levelLoad = cgi_R_RegisterShaderNoMip( "gfx/hud/mp_levelload" );
@@ -2349,7 +2361,6 @@ Called after every level change or subsystem restart
 */
 void CG_Init( int serverCommandSequence ) {
 	cgs.serverCommandSequence = serverCommandSequence;
-	CG_ClearTabletopTransform();
 
 	cgi_Cvar_Set( "cg_drawHUD", "1" );
 

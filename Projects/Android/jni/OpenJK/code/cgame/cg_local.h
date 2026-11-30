@@ -854,6 +854,7 @@ void CG_AdjustFrom640Int( int *x, int *y, int *w, int *h );
 //
 void CG_CenterPrint( const char *str, int y, int delayOverride = -1 );
 void CG_ClearTabletopTransform( void );
+void CG_PrepareTabletopForMap( const char *mapName );
 void CG_ResetTabletopForRespawn( void );
 void CG_ResetTabletopForModeSwitch( void );
 void CG_LogTabletopDirection( const char *event );

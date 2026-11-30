@@ -1914,13 +1914,9 @@ void R_WorldEffectCommand(const char *command)
 	//----------------------------------------------------
 	if (Q_stricmp(token, "clear") == 0)
 	{
-		for (int p=0; p<mParticleClouds.size(); p++)
-		{
-			mParticleClouds[p].Reset();
-		}
-		mParticleClouds.clear();
-		mWindZones.clear();
-		mLocalWindZones.clear();
+		// A level transition must also discard outside/weather zones and the
+		// previous map's global wind, not only its visible particle clouds.
+		R_InitWorldEffects();
 	}
 
 	// Freeze / UnFreeze - Stops All Particle Motion Updates

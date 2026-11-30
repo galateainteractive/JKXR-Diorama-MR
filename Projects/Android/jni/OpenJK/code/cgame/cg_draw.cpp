@@ -4710,6 +4710,7 @@ typedef struct tabletopTransform_s
 
 static tabletopTransform_t cg_tabletopTransform;
 static const float TABLETOP_STARTUP_VISUAL_SCALE = 0.01f;
+static char cg_tabletopTransformMap[MAX_QPATH];
 
 void CG_LogTabletopDirection( const char *event )
 {
@@ -4761,6 +4762,42 @@ void CG_ClearTabletopTransform( void )
 	CG_LogTabletopDirection("clear-after");
 }
 
+void CG_PrepareTabletopForMap( const char *mapName )
+{
+	const qboolean preserveRemoteTransform = (qboolean)(
+		cg_remoteClient && cg_tabletopTransform.initialized && mapName &&
+		mapName[0] && cg_tabletopTransformMap[0] &&
+		!Q_stricmp( mapName, cg_tabletopTransformMap ));
+
+	if ( preserveRemoteTransform )
+	{
+		// A resent gamestate rebuilds cgame even though the guest is still in
+		// the same world. Renderer/game handles must be rebuilt, but the room
+		// anchor belongs to this headset and must survive that network repair.
+		cg_tabletopTransform.resumeResetPending = qfalse;
+		cg_tabletopTransform.playerStateValid = qfalse;
+		cg_tabletopTransform.gestureActive = qfalse;
+		vr->tabletop_can_use = false;
+		vr->tabletop_force_aim_valid = false;
+		vr->tabletop_weapon_aim_valid = false;
+		Com_Printf( "coop: preserving local tabletop transform after gamestate reload on %s\n", mapName );
+	}
+	else
+	{
+		CG_ClearTabletopTransform();
+	}
+
+	if ( mapName )
+	{
+		Q_strncpyz( cg_tabletopTransformMap, mapName,
+			sizeof( cg_tabletopTransformMap ));
+	}
+	else
+	{
+		cg_tabletopTransformMap[0] = '\0';
+	}
+}
+
 static void CG_ResetTabletopControlFrame( const char *event )
 {
 	// delta_angles in the incoming snapshot already contains the saved
@@ -4776,6 +4813,18 @@ static void CG_ResetTabletopControlFrame( const char *event )
 
 void CG_ResetTabletopForRespawn( void )
 {
+	if ( cg_remoteClient && cg_tabletopTransform.initialized )
+	{
+		// Respawn position/yaw arrives from the host. Clear command-space yaw,
+		// but do not move this headset's miniature to the new avatar position.
+		vr->clientviewangles[YAW] = 0.0f;
+		vr->tabletop_command_yaw_reset_pending = true;
+		cg_tabletopTransform.playerStateValid = qfalse;
+		cg_tabletopTransform.gestureActive = qfalse;
+		CG_LogTabletopDirection("remote-respawn-transform-preserved");
+		Com_Printf( "coop: preserving local tabletop transform across guest respawn\n" );
+		return;
+	}
 	CG_ResetTabletopControlFrame("respawn-command-yaw-cleared");
 }
 
@@ -4916,6 +4965,8 @@ static void CG_UpdateTabletopTransform( void )
 	float distance;
 	float angle;
 	qboolean playerDiscontinuity = qfalse;
+	qboolean timeRewind;
+	qboolean transformDiscontinuity;
 
 	if (cg_tabletopTransform.initialized &&
 		cg_tabletopTransform.playerStateValid)
@@ -4938,10 +4989,42 @@ static void CG_UpdateTabletopTransform( void )
 			deltaYawChange > 90.0f);
 	}
 
-	if (!cg_tabletopTransform.initialized ||
+	timeRewind = (qboolean)(
+		cg_tabletopTransform.initialized &&
+		cg.time < cg_tabletopTransform.lastUpdateTime);
+	transformDiscontinuity = (qboolean)(
 		cg_tabletopTransform.resumeResetPending ||
-		playerDiscontinuity ||
-		cg.time < cg_tabletopTransform.lastUpdateTime)
+		playerDiscontinuity || timeRewind);
+
+	if (!cg_tabletopTransform.initialized)
+	{
+		CG_ResetTabletopTransform();
+	}
+	else if ( transformDiscontinuity && cg_remoteClient )
+	{
+		// Snapshot corrections, same-map gamestate reloads and synced cameras
+		// are gameplay changes, not permission for the host to reposition this
+		// Quest's room anchor.
+		if ( playerDiscontinuity )
+		{
+			CG_LogTabletopDirection("remote-player-discontinuity-preserved");
+		}
+		else if ( cg_tabletopTransform.resumeResetPending )
+		{
+			CG_LogTabletopDirection("remote-camera-transform-preserved");
+		}
+		else
+		{
+			CG_LogTabletopDirection("remote-time-rewind-preserved");
+		}
+		Com_Printf( "coop: ignored remote tabletop re-anchor (%s%s%s)\n",
+			playerDiscontinuity ? "player-state" : "",
+			cg_tabletopTransform.resumeResetPending ? "camera" : "",
+			timeRewind ? "time-rewind" : "" );
+		cg_tabletopTransform.resumeResetPending = qfalse;
+		cg_tabletopTransform.gestureActive = qfalse;
+	}
+	else if ( transformDiscontinuity )
 	{
 		if (playerDiscontinuity)
 		{
@@ -4951,7 +5034,7 @@ static void CG_UpdateTabletopTransform( void )
 		{
 			CG_LogTabletopDirection("resume-reset-pending");
 		}
-		else if (cg.time < cg_tabletopTransform.lastUpdateTime)
+		else if (timeRewind)
 		{
 			CG_LogTabletopDirection("time-rewind");
 		}
@@ -5160,13 +5243,19 @@ void CG_PrepareTabletopView( void )
 
 	if (cg_tabletop.integer && !tabletopActive)
 	{
-		// Scripted cameras and cutscenes temporarily leave tabletop rendering.
-		// Re-entering gameplay must not reuse their pre-transition control frame.
-		if (!cg_tabletopTransform.resumeResetPending)
+		// A grip begun before a camera transition must never resume with the
+		// controller at a different pose when gameplay returns.
+		cg_tabletopTransform.gestureActive = qfalse;
+		if (!cg_remoteClient)
 		{
-			CG_LogTabletopDirection("leave-tabletop-gameplay");
+			// Solo keeps its existing recenter-on-return behaviour. A co-op guest
+			// preserves its headset-local room anchor across the synced camera.
+			if (!cg_tabletopTransform.resumeResetPending)
+			{
+				CG_LogTabletopDirection("leave-tabletop-gameplay");
+			}
+			cg_tabletopTransform.resumeResetPending = qtrue;
 		}
-		cg_tabletopTransform.resumeResetPending = qtrue;
 	}
 
 	if (tabletopActive)
