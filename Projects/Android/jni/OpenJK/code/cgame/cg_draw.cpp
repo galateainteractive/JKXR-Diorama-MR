@@ -31,6 +31,7 @@ along with this program; if not, see <http://www.gnu.org/licenses/>.
 #include "../game/g_vehicles.h"
 #include <VrClientInfo.h>
 #include "bg_local.h"
+#include <float.h>
 
 #if defined(__ANDROID__)
 #include <android/log.h>
@@ -4712,6 +4713,92 @@ static tabletopTransform_t cg_tabletopTransform;
 static const float TABLETOP_STARTUP_VISUAL_SCALE = 0.01f;
 static char cg_tabletopTransformMap[MAX_QPATH];
 
+static qboolean CG_TabletopFloatValid( float value )
+{
+	return (qboolean)(!Q_isnan(value) && value > -FLT_MAX && value < FLT_MAX);
+}
+
+static qboolean CG_TabletopVectorValid( const vec3_t value )
+{
+	return (qboolean)(CG_TabletopFloatValid(value[0]) &&
+		CG_TabletopFloatValid(value[1]) &&
+		CG_TabletopFloatValid(value[2]));
+}
+
+static qboolean CG_TabletopTransformValid(
+	const tabletopTransform_t *transform )
+{
+	return (qboolean)(transform && transform->initialized &&
+		CG_TabletopVectorValid(transform->gameAnchor) &&
+		CG_TabletopVectorValid(transform->physicalAnchor) &&
+		CG_TabletopFloatValid(transform->baseYaw) &&
+		CG_TabletopFloatValid(transform->hmdFirstYaw) &&
+		CG_TabletopFloatValid(transform->mapYaw) &&
+		CG_TabletopFloatValid(transform->visualScale) &&
+		transform->visualScale >= 0.01f &&
+		transform->visualScale <= 0.20f);
+}
+
+static void CG_SaveTabletopRoomTransform( void )
+{
+	if (!CG_TabletopTransformValid(&cg_tabletopTransform) ||
+		!cg_tabletopTransformMap[0])
+	{
+		vr->tabletop_room_transform_valid = false;
+		return;
+	}
+
+	Q_strncpyz(vr->tabletop_room_map, cg_tabletopTransformMap,
+		sizeof(vr->tabletop_room_map));
+	VectorCopy(cg_tabletopTransform.gameAnchor,
+		vr->tabletop_room_game_anchor);
+	VectorCopy(cg_tabletopTransform.physicalAnchor,
+		vr->tabletop_room_physical_anchor);
+	vr->tabletop_room_base_yaw = cg_tabletopTransform.baseYaw;
+	vr->tabletop_room_hmd_first_yaw = cg_tabletopTransform.hmdFirstYaw;
+	vr->tabletop_room_map_yaw = cg_tabletopTransform.mapYaw;
+	vr->tabletop_room_visual_scale = cg_tabletopTransform.visualScale;
+	vr->tabletop_room_transform_valid = true;
+}
+
+static qboolean CG_RestoreTabletopRoomTransform( const char *mapName )
+{
+	if (!cg_remoteClient || !vr->tabletop_room_transform_valid ||
+		!mapName || !mapName[0] || !vr->tabletop_room_map[0] ||
+		Q_stricmp(mapName, vr->tabletop_room_map) ||
+		!CG_TabletopVectorValid(vr->tabletop_room_game_anchor) ||
+		!CG_TabletopVectorValid(vr->tabletop_room_physical_anchor) ||
+		!CG_TabletopFloatValid(vr->tabletop_room_base_yaw) ||
+		!CG_TabletopFloatValid(vr->tabletop_room_hmd_first_yaw) ||
+		!CG_TabletopFloatValid(vr->tabletop_room_map_yaw) ||
+		!CG_TabletopFloatValid(vr->tabletop_room_visual_scale) ||
+		vr->tabletop_room_visual_scale < 0.01f ||
+		vr->tabletop_room_visual_scale > 0.20f)
+	{
+		return qfalse;
+	}
+
+	memset(&cg_tabletopTransform, 0, sizeof(cg_tabletopTransform));
+	cg_tabletopTransform.initialized = qtrue;
+	cg_tabletopTransform.lastUpdateTime = cg.time;
+	VectorCopy(vr->tabletop_room_game_anchor,
+		cg_tabletopTransform.gameAnchor);
+	VectorCopy(vr->tabletop_room_physical_anchor,
+		cg_tabletopTransform.physicalAnchor);
+	cg_tabletopTransform.baseYaw = vr->tabletop_room_base_yaw;
+	cg_tabletopTransform.hmdFirstYaw = vr->tabletop_room_hmd_first_yaw;
+	cg_tabletopTransform.mapYaw = vr->tabletop_room_map_yaw;
+	cg_tabletopTransform.visualScale =
+		vr->tabletop_room_visual_scale;
+	vr->tabletop_scale = cg_tabletopTransform.visualScale;
+	vr->tabletop_transform_valid = true;
+	vr->tabletop_can_use = false;
+	vr->tabletop_force_aim_valid = false;
+	vr->tabletop_weapon_aim_valid = false;
+	++vr->tabletop_transform_serial;
+	return qtrue;
+}
+
 void CG_LogTabletopDirection( const char *event )
 {
 	const int snapshotTime = cg.snap ? cg.snap->serverTime : -1;
@@ -4758,6 +4845,8 @@ void CG_ClearTabletopTransform( void )
 	vr->tabletop_can_use = false;
 	vr->tabletop_force_aim_valid = false;
 	vr->tabletop_weapon_aim_valid = false;
+	vr->tabletop_room_transform_valid = false;
+	vr->tabletop_room_map[0] = '\0';
 	++vr->tabletop_transform_serial;
 	CG_LogTabletopDirection("clear-after");
 }
@@ -4765,7 +4854,8 @@ void CG_ClearTabletopTransform( void )
 void CG_PrepareTabletopForMap( const char *mapName )
 {
 	const qboolean preserveRemoteTransform = (qboolean)(
-		cg_remoteClient && cg_tabletopTransform.initialized && mapName &&
+		cg_remoteClient &&
+		CG_TabletopTransformValid(&cg_tabletopTransform) && mapName &&
 		mapName[0] && cg_tabletopTransformMap[0] &&
 		!Q_stricmp( mapName, cg_tabletopTransformMap ));
 
@@ -4781,6 +4871,14 @@ void CG_PrepareTabletopForMap( const char *mapName )
 		vr->tabletop_force_aim_valid = false;
 		vr->tabletop_weapon_aim_valid = false;
 		Com_Printf( "coop: preserving local tabletop transform after gamestate reload on %s\n", mapName );
+	}
+	else if ( CG_RestoreTabletopRoomTransform(mapName) )
+	{
+		// A complete cgame/module restart discards its static transform. The VR
+		// client state outlives that restart, so restore the guest's room-owned
+		// placement before the first frame of the rebuilt world is rendered.
+		Com_Printf( "coop: restored local tabletop transform after cgame restart on %s\n", mapName );
+		CG_LogTabletopDirection("remote-room-transform-restored");
 	}
 	else
 	{
@@ -4911,16 +5009,28 @@ static void CG_ResetTabletopTransform( void )
 {
 	const float forward = Com_Clamp(0.25f, 3.0f, cg_tabletopForward.value);
 	const float down = Com_Clamp(0.10f, 1.50f, cg_tabletopDown.value);
-	const float yaw = DEG2RAD(vr->hmdorientation[YAW]);
+	const float hmdYaw = CG_TabletopFloatValid(vr->hmdorientation[YAW])
+		? vr->hmdorientation[YAW] : 0.0f;
+	const float hmdFirstYaw =
+		CG_TabletopFloatValid(vr->hmdorientation_first[YAW])
+		? vr->hmdorientation_first[YAW] : hmdYaw;
+	const float commandYaw = CG_TabletopFloatValid(vr->clientviewangles[YAW])
+		? vr->clientviewangles[YAW] : 0.0f;
+	const float snapshotYaw = cg.snap
+		? SHORT2ANGLE(cg.snap->ps.delta_angles[YAW]) : 0.0f;
+	const float fallbackBaseYaw = commandYaw + snapshotYaw;
+	const float refYaw = CG_TabletopFloatValid(cg.refdef.viewangles[YAW])
+		? cg.refdef.viewangles[YAW]
+		: fallbackBaseYaw + (hmdYaw - hmdFirstYaw);
+	const float yaw = DEG2RAD(hmdYaw);
 	const qboolean applyStartupScale =
 		(qboolean)!vr->tabletop_startup_scale_applied;
 
 	memset(&cg_tabletopTransform, 0, sizeof(cg_tabletopTransform));
 	cg_tabletopTransform.initialized = qtrue;
 	cg_tabletopTransform.lastUpdateTime = cg.time;
-	cg_tabletopTransform.baseYaw = cg.refdef.viewangles[YAW]
-		- (vr->hmdorientation[YAW] - vr->hmdorientation_first[YAW]);
-	cg_tabletopTransform.hmdFirstYaw = vr->hmdorientation_first[YAW];
+	cg_tabletopTransform.baseYaw = refYaw - (hmdYaw - hmdFirstYaw);
+	cg_tabletopTransform.hmdFirstYaw = hmdFirstYaw;
 	cg_tabletopTransform.visualScale = applyStartupScale
 		? TABLETOP_STARTUP_VISUAL_SCALE
 		: Com_Clamp(0.01f, 0.20f, cg_tabletopScale.value);
@@ -4953,6 +5063,7 @@ static void CG_ResetTabletopTransform( void )
 	vr->tabletop_transform_valid = true;
 	++vr->tabletop_transform_serial;
 	cgi_Cvar_Set("r_fastsky", "2");
+	CG_SaveTabletopRoomTransform();
 	CG_LogTabletopDirection("reset-complete");
 }
 
@@ -5166,6 +5277,7 @@ static void CG_UpdateTabletopTransform( void )
 	}
 
 	CG_UpdateTabletopMovementYaw();
+	CG_SaveTabletopRoomTransform();
 }
 
 static float CG_TabletopWorldScale( void )

@@ -237,6 +237,20 @@ void VR_GetMove(float *forward, float *side, float *pos_forward, float *pos_side
 	const int tabletopSpawnCount = cl.frame.ps.persistant[PERS_SPAWN_COUNT];
 	const int tabletopHealth = cl.frame.ps.stats[STAT_HEALTH];
 
+	if (tabletopConfigured &&
+		(!isfinite(cl.viewangles[YAW]) ||
+		 !isfinite(vr.clientviewangles[YAW])))
+	{
+		__android_log_print(ANDROID_LOG_WARN, "JKXR-DIR",
+			"event=invalid-client-yaw-recovered cl=%.1f vr=%.1f "
+			"spawn=%d serial=%u valid=%d",
+			cl.viewangles[YAW], vr.clientviewangles[YAW],
+			tabletopSpawnCount, vr.tabletop_transform_serial,
+			vr.tabletop_transform_valid);
+		CL_ResetTabletopViewYaw();
+		tabletopYawValid = false;
+	}
+
 	if (tabletopConfigured && vr.tabletop_command_yaw_reset_pending)
 	{
 		const float previousClientYaw = cl.viewangles[YAW];

@@ -83,6 +83,17 @@ typedef struct {
     bool   tabletop_transform_valid;
     unsigned int tabletop_transform_serial; // changes whenever a map rebuilds the tabletop basis
     bool   tabletop_command_yaw_reset_pending; // resync client yaw after respawn/load
+    // Room placement survives a same-map cgame/module restart on a co-op guest.
+    // The renderer/game handles are disposable, but this transform belongs to
+    // the local headset and must not be lost when the host restarts a mission.
+    bool   tabletop_room_transform_valid;
+    char   tabletop_room_map[64];
+    vec3_t tabletop_room_game_anchor;
+    vec3_t tabletop_room_physical_anchor;
+    float  tabletop_room_base_yaw;
+    float  tabletop_room_hmd_first_yaw;
+    float  tabletop_room_map_yaw;
+    float  tabletop_room_visual_scale;
     bool   tabletop_can_use; // the avatar is facing a usable panel/entity
     bool   tabletop_force_aim_valid;
     vec3_t tabletop_force_angles; // off-hand ray expressed in tabletop game space
