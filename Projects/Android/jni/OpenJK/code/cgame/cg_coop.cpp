@@ -57,8 +57,10 @@ typedef struct coopCharState_s {
 	int		legsTimer;		// last networked timers, to detect a restarted anim
 	int		torsoTimer;
 	int		lastDebugTime;
+	unsigned int specHash;	// avoids rebuilding when an identical spec is resent
 	qboolean inFlight;		// s.saberInFlight we last acted on (hand hilt removed / restored)
 	qboolean legacyMd3;		// pre-ghoul2 md3 legs/torso/head model (remote_sp, mouse, seeker): no ghoul2 to build
+	qboolean animResyncPending;	// newly built skeleton must join the host's current frame
 	byte	tint[4];		// customRGBA the spec gave (debug: detect it being clobbered)
 } coopCharState_t;
 
@@ -74,6 +76,17 @@ static qboolean			coopHostVideo = qfalse;	// the host is watching an in-game vid
 static int				coopPaksGenSeen = -1;
 static vmCvar_t			cg_coopPaksGen;	// Quest build does not transfer packs; remains generation zero
 static void CG_CoopResetCamera( void );
+
+static unsigned int CG_CoopSpecHash( const char *text )
+{
+	unsigned int hash = 2166136261u;
+	for ( const unsigned char *p = (const unsigned char *)( text ? text : "" ); *p; ++p )
+	{
+		hash ^= *p;
+		hash *= 16777619u;
+	}
+	return hash;
+}
 
 /*
 ================
@@ -116,9 +129,12 @@ void CG_CoopModelSpecChanged( int specIndex )
 	{
 		return;
 	}
+	const unsigned int newHash = CG_CoopSpecHash(
+		CG_ConfigString( CS_COOP_MODELSPECS + specIndex ) );
 	for ( int i = 0; i < MAX_GENTITIES; i++ )
 	{
-		if ( coopChar[i].specIndex == specIndex )
+		if ( coopChar[i].specIndex == specIndex &&
+			coopChar[i].specHash != newHash )
 		{
 			coopChar[i].specIndex = -1;		// never matches: CG_CoopEnsureCharacter tears down and rebuilds
 		}
@@ -233,7 +249,9 @@ static void CG_CoopEnsureCharacter( centity_t *cent )
 	}
 
 	char spec[MAX_STRING_CHARS];
-	Q_strncpyz( spec, CG_ConfigString( CS_COOP_MODELSPECS + specIndex ), sizeof( spec ) );
+	const char *configSpec = CG_ConfigString( CS_COOP_MODELSPECS + specIndex );
+	const unsigned int specHash = CG_CoopSpecHash( configSpec );
+	Q_strncpyz( spec, configSpec, sizeof( spec ) );
 	if ( !spec[0] )
 	{
 #if defined(__ANDROID__)
@@ -260,6 +278,7 @@ static void CG_CoopEnsureCharacter( centity_t *cent )
 			CG_CoopTearDown( cent );
 		}
 		st->specIndex = specIndex;
+		st->specHash = specHash;
 		gent->playerModel = -1;
 		return;
 	}
@@ -308,6 +327,7 @@ static void CG_CoopEnsureCharacter( centity_t *cent )
 		CG_RegisterClientRenderInfo( &gent->client->clientInfo, ri );
 		gent->client->clientInfo.infoValid = qtrue;
 		st->specIndex = specIndex;
+		st->specHash = specHash;
 		st->legacyMd3 = qtrue;
 		st->weapon = -1;
 		if ( cg_developer.integer )
@@ -336,7 +356,9 @@ static void CG_CoopEnsureCharacter( centity_t *cent )
 	WP_SaberInitBladeData( gent );
 
 	st->specIndex = specIndex;
+	st->specHash = specHash;
 	st->weapon = -1;		// force the weapon models to be (re)attached
+	st->animResyncPending = qtrue;
 	if ( cg_developer.integer )
 	{
 		const int skinIdx = gent->ghoul2[gent->playerModel].mCustomSkin;
@@ -786,6 +808,50 @@ already playing exactly this anim. A one-shot anim the host restarted shows
 up as its timer jumping back up, which we turn into SETANIM_FLAG_RESTART.
 ================
 */
+static qboolean CG_CoopResyncBoneAnim( gentity_t *gent, int bone,
+	int anim, int timer )
+{
+	if ( bone < 0 || timer <= 0 || anim <= 0 || anim >= MAX_ANIMATIONS ||
+		!ValidAnimFileIndex( gent->client->clientInfo.animFileIndex ) )
+	{
+		return qfalse;
+	}
+
+	const animation_t *animations =
+		level.knownAnimFileSets[gent->client->clientInfo.animFileIndex].animations;
+	const animation_t *animation = &animations[anim];
+	if ( animation->numFrames <= 1 )
+	{
+		return qfalse;
+	}
+
+	float current = 0.0f;
+	float speed = 0.0f;
+	int start = 0;
+	int end = 0;
+	int flags = 0;
+	if ( !gi.G2API_GetBoneAnimIndex( &gent->ghoul2[gent->playerModel], bone,
+		cg.time, &current, &start, &end, &flags, &speed, NULL ) ||
+		fabsf(speed) < 0.001f )
+	{
+		return qfalse;
+	}
+
+	// G2 speed 1.0 advances one frame every 50 ms. Network animation timers
+	// count down on the host, so reconstruct the elapsed portion and start the
+	// new skeleton there instead of replaying a cinematic animation from frame 0.
+	const float duration = (animation->numFrames - 1) * 50.0f / fabsf(speed);
+	const float elapsed = Com_Clamp(0.0f, duration, duration - timer);
+	float frame = start + elapsed * speed / 50.0f;
+	const float minFrame = (float)Q_min(start, end);
+	const float maxFrame = (float)Q_max(start, end);
+	frame = Com_Clamp(minFrame, maxFrame, frame);
+
+	return gi.G2API_SetBoneAnimIndex(
+		&gent->ghoul2[gent->playerModel], bone, start, end,
+		flags & ~BONE_ANIM_BLEND, speed, cg.time, frame, 0 );
+}
+
 static void CG_CoopDriveAnim( centity_t *cent )
 {
 	gentity_t		*gent = cent->gent;
@@ -824,6 +890,31 @@ static void CG_CoopDriveAnim( centity_t *cent )
 	{
 		const int torsoFlags = flags | ( ( s->torsoAnimTimer > st->torsoTimer && s->torsoAnim == ps->torsoAnim ) ? SETANIM_FLAG_RESTART : 0 );
 		PM_SetAnimFinal( &ps->torsoAnim, &ps->legsAnim, SETANIM_TORSO, s->torsoAnim, torsoFlags, &ps->torsoAnimTimer, &ps->legsAnimTimer, gent );
+	}
+	if ( st->animResyncPending )
+	{
+		qboolean resynced = CG_CoopResyncBoneAnim( gent, gent->rootBone,
+			s->legsAnim, s->legsAnimTimer );
+		if ( CG_CoopResyncBoneAnim( gent, gent->lowerLumbarBone,
+			s->torsoAnim, s->torsoAnimTimer ) )
+		{
+			resynced = qtrue;
+		}
+		if ( gent->motionBone != gent->lowerLumbarBone )
+		{
+			CG_CoopResyncBoneAnim( gent, gent->motionBone,
+				s->torsoAnim, s->torsoAnimTimer );
+		}
+		st->animResyncPending = qfalse;
+#if defined(__ANDROID__)
+		if ( resynced )
+		{
+			__android_log_print( ANDROID_LOG_INFO, "JKXR-COOP",
+				"entity %d animation joined host progress: legs=%d timer=%d torso=%d timer=%d",
+				entNum, s->legsAnim, s->legsAnimTimer,
+				s->torsoAnim, s->torsoAnimTimer );
+		}
+#endif
 	}
 	if ( cg_developer.integer > 1 && cent->currentState.number < MAX_CLIENTS && ( cg.time / 1000 ) != ( st->lastDebugTime / 1000 ) )
 	{

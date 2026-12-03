@@ -229,6 +229,7 @@ void VR_GetMove(float *forward, float *side, float *pos_forward, float *pos_side
 	static bool tabletopMoveLogPending = false;
 	static int tabletopLastSpawnCount = -1;
 	static int tabletopLastHealth = -1;
+	static int tabletopLastServerTime = -1;
 	static bool tabletopTrackingValid = false;
 	static float tabletopLastHmdFirstYaw = 0.0f;
 	static vec3_t tabletopLastHmdPosition = {0.0f, 0.0f, 0.0f};
@@ -236,6 +237,8 @@ void VR_GetMove(float *forward, float *side, float *pos_forward, float *pos_side
 	const bool tabletopActive = tabletopConfigured && vr.tabletop_transform_valid;
 	const int tabletopSpawnCount = cl.frame.ps.persistant[PERS_SPAWN_COUNT];
 	const int tabletopHealth = cl.frame.ps.stats[STAT_HEALTH];
+	const int tabletopServerTime = cl.frame.serverTime;
+	bool tabletopYawResetThisFrame = false;
 
 	if (tabletopConfigured &&
 		(!isfinite(cl.viewangles[YAW]) ||
@@ -257,6 +260,7 @@ void VR_GetMove(float *forward, float *side, float *pos_forward, float *pos_side
 		CL_ResetTabletopViewYaw();
 		vr.tabletop_command_yaw_reset_pending = false;
 		tabletopYawValid = false;
+		tabletopYawResetThisFrame = true;
 		__android_log_print(ANDROID_LOG_INFO, "JKXR-DIR",
 			"event=client-yaw-reset previous=%.1f deltaYaw=%.1f "
 			"spawn=%d serial=%u valid=%d",
@@ -268,6 +272,18 @@ void VR_GetMove(float *forward, float *side, float *pos_forward, float *pos_side
 
 	if (tabletopConfigured && tabletopLastSpawnCount != tabletopSpawnCount)
 	{
+		if (tabletopLastSpawnCount >= 0 && !tabletopYawResetThisFrame)
+		{
+			// Safety net for save/load paths that replace both cgame player states
+			// before CG_TransitionPlayerState can observe the spawn-count edge.
+			CL_ResetTabletopViewYaw();
+			tabletopYawValid = false;
+			tabletopYawResetThisFrame = true;
+			__android_log_print(ANDROID_LOG_WARN, "JKXR-DIR",
+				"event=input-spawn-yaw-fallback spawn=%d->%d serverTime=%d",
+				tabletopLastSpawnCount, tabletopSpawnCount,
+				tabletopServerTime);
+		}
 		__android_log_print(ANDROID_LOG_INFO, "JKXR-DIR",
 			"event=input-spawn spawn=%d->%d hp=%d serial=%u valid=%d "
 			"clientYaw=%.1f deltaYaw=%.1f hmdYaw=%.1f hmdFirst=%.1f",
@@ -278,6 +294,25 @@ void VR_GetMove(float *forward, float *side, float *pos_forward, float *pos_side
 			vr.hmdorientation[YAW], vr.hmdorientation_first[YAW]);
 		tabletopLastSpawnCount = tabletopSpawnCount;
 		tabletopMoveLogPending = true;
+	}
+
+	if (tabletopConfigured && tabletopLastServerTime >= 0 &&
+		tabletopServerTime < tabletopLastServerTime &&
+		!tabletopYawResetThisFrame)
+	{
+		// A same-map save reload can rewind server time without changing the
+		// restored spawn count. Do not carry its pre-load command basis forward.
+		CL_ResetTabletopViewYaw();
+		tabletopYawValid = false;
+		tabletopYawResetThisFrame = true;
+		__android_log_print(ANDROID_LOG_WARN, "JKXR-DIR",
+			"event=input-time-yaw-fallback serverTime=%d->%d spawn=%d",
+			tabletopLastServerTime, tabletopServerTime,
+			tabletopSpawnCount);
+	}
+	if (tabletopConfigured)
+	{
+		tabletopLastServerTime = tabletopServerTime;
 	}
 
 	if (tabletopConfigured && tabletopLastHealth != tabletopHealth)
@@ -325,6 +360,7 @@ void VR_GetMove(float *forward, float *side, float *pos_forward, float *pos_side
 		tabletopTrackingValid = false;
 		tabletopLastSpawnCount = -1;
 		tabletopLastHealth = -1;
+		tabletopLastServerTime = -1;
 	}
 
 	if (!tabletopConfigured || tabletopTransformSerial != vr.tabletop_transform_serial)

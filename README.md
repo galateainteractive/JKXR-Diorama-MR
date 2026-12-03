@@ -51,7 +51,8 @@ Quest application.
 - Controller-based Force and weapon aiming adapted for the miniature view.
 - Stable 2D presentation for cutscenes and scripted cameras.
 - Experimental two-player Jedi Academy campaign co-op for two Quest headsets
-  on the same LAN, with in-headset hosting, discovery, joining, and loadouts.
+  on the same LAN, with in-headset hosting, discovery, joining, and progressive
+  weapon/Force presets shared by both players.
 - Solo level select for quickly testing or replaying campaign maps without
   advancing through a save first.
 - Tabletop-friendly joystick controls for speeders, mounts, and emplaced

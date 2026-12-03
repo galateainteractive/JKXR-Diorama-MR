@@ -56,10 +56,10 @@ complete corresponding source code for this exact release is available here:
 Source archive: `[SOURCE_ARCHIVE_URL]`
 
 GitHub tag:
-`https://github.com/galateainteractive/JKXR-Diorama-MR/tree/v0.1.0-alpha.5`
+`https://github.com/galateainteractive/JKXR-Diorama-MR/tree/v0.1.0-alpha.6`
 
 License:
-`https://github.com/galateainteractive/JKXR-Diorama-MR/blob/v0.1.0-alpha.5/LICENSE.txt`
+`https://github.com/galateainteractive/JKXR-Diorama-MR/blob/v0.1.0-alpha.6/LICENSE.txt`
 
 ## Installation
 
@@ -96,13 +96,13 @@ installation and saves. Back up important saves before alpha updates.
 
 ## Version
 
-Version: `0.1.0-alpha.5`
+Version: `0.1.0-alpha.6`
 
-Android version code: `97`
+Android version code: `113`
 
 Package: `com.galateainteractive.jkxrdioramamr`
 
-Release date: `November 25, 2026`
+Release date: `December 3, 2026`
 
 ## File verification
 

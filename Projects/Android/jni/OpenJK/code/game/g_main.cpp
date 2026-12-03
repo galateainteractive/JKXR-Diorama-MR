@@ -688,7 +688,8 @@ void G_InitCvars( void ) {
 	com_buildScript = gi.cvar ("com_buildscript", "0", 0);
 
 	g_TeamBeefDirectorsCut = gi.cvar( "g_TeamBeefDirectorsCut", "1", CVAR_ARCHIVE ); // Team Beef Director's Cut tweaks
-	gi.cvar( "g_coopLoadout", "1", CVAR_ARCHIVE ); // 0 story, 1 saber, 2 saber + blaster pistol
+	gi.cvar( "g_coopWeaponPreset", "1", CVAR_ARCHIVE ); // 1 balanced, 2 + explosives, 3 full arsenal
+	gi.cvar( "g_coopForcePreset", "1", CVAR_ARCHIVE ); // 1 balanced, 2 light, 3 dark, 4 all powers
 	gi.cvar( "g_soloTest", "0", 0 );
 	gi.cvar( "g_soloWeaponPreset", "1", CVAR_ARCHIVE );
 	gi.cvar( "g_soloForcePreset", "1", CVAR_ARCHIVE );

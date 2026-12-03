@@ -21,7 +21,8 @@ The release installer is intended to provide the simplest setup flow. It:
 4. Validates the four required PK3 files.
 5. Detects an authorized Quest through ADB.
 6. Installs the APK and copies the PK3 files to the headset.
-7. Verifies the copied file sizes and launches the game.
+7. Verifies the copied file sizes and leaves the game stopped so it can be
+   opened from the Quest library when the user is ready.
 
 The installer packages the official Android platform-tools components required
 for ADB, together with their notice file. It never packages the commercial PK3

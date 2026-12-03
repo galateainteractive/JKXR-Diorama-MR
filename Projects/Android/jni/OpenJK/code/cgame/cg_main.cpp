@@ -608,6 +608,7 @@ void CG_UpdateCvars( void ) {
 		{
 			CG_LogTabletopDirection("leave-tabletop-mode");
 			CG_ClearTabletopTransform();
+			CG_ForgetTabletopRoomTransform();
 		}
 
 		// Restore the stock sky in original VR and make it transparent again

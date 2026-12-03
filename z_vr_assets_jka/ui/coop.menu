@@ -110,7 +110,7 @@
 		{
 			name				coopMapList
 			group				coop_lists
-			rect				35 132 270 178
+			rect				35 132 270 154
 			type				ITEM_TYPE_LISTBOX
 			style				WINDOW_STYLE_FILLED
 			elementwidth			250
@@ -133,16 +133,16 @@
 
 		itemDef
 		{
-			name				coop_loadout
+			name				coop_weapon_preset
 			type				ITEM_TYPE_MULTI
-			rect				45 326 250 18
-			text				"STARTING LOADOUT"
-			cvar				"g_coopLoadout"
+			rect				45 304 250 18
+			text				"WEAPONS"
+			cvar				"g_coopWeaponPreset"
 			cvarFloatList
 			{
-				"STORY DEFAULT" 0
-				"LIGHTSABER" 1
-				"LIGHTSABER + BLASTER" 2
+				"BALANCED" 1
+				"BALANCED + EXPLOSIVES" 2
+				"FULL ARSENAL" 3
 			}
 			font				2
 			textscale			0.55
@@ -150,7 +150,30 @@
 			textalignx			0
 			forecolor			.615 .615 .956 1
 			visible				1
-			descText			"Starting weapons given to both players"
+			descText			"Balanced is the minimum; higher presets add weapons"
+		}
+
+		itemDef
+		{
+			name				coop_force_preset
+			type				ITEM_TYPE_MULTI
+			rect				45 336 250 18
+			text				"FORCE"
+			cvar				"g_coopForcePreset"
+			cvarFloatList
+			{
+				"BALANCED" 1
+				"LIGHT MASTER" 2
+				"DARK MASTER" 3
+				"ALL POWERS" 4
+			}
+			font				2
+			textscale			0.55
+			textalign			ITEM_ALIGN_LEFT
+			textalignx			0
+			forecolor			.615 .615 .956 1
+			visible				1
+			descText			"Balanced is the minimum; higher presets upgrade Force powers"
 		}
 
 		itemDef
@@ -158,7 +181,7 @@
 			name				host_button
 			type				ITEM_TYPE_BUTTON
 			style				WINDOW_STYLE_FILLED
-			rect				70 370 200 28
+			rect				70 374 200 28
 			text				"HOST"
 			descText			"Start the selected level for two players"
 			font				3

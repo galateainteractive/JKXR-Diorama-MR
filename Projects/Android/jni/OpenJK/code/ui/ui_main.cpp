@@ -510,7 +510,8 @@ vmCvar_t	ui_char_color_green;
 vmCvar_t	ui_char_color_blue;
 vmCvar_t	ui_PrecacheModels;
 vmCvar_t	ui_screenshotType;
-vmCvar_t	ui_coopLoadout;
+vmCvar_t	ui_coopWeaponPreset;
+vmCvar_t	ui_coopForcePreset;
 vmCvar_t	ui_soloWeaponPreset;
 vmCvar_t	ui_soloForcePreset;
 vmCvar_t	ui_soloCustomSaber;
@@ -594,7 +595,8 @@ static cvarTable_t cvarTable[] =
 	{ &ui_char_color_blue,		"ui_char_color_blue",	"", NULL, 0},
 
 	{ &ui_PrecacheModels,		"ui_PrecacheModels",	"1", NULL, CVAR_ARCHIVE},
-	{ &ui_coopLoadout,			"g_coopLoadout",		"1", NULL, CVAR_ARCHIVE},
+	{ &ui_coopWeaponPreset,		"g_coopWeaponPreset",	"1", NULL, CVAR_ARCHIVE},
+	{ &ui_coopForcePreset,		"g_coopForcePreset",	"1", NULL, CVAR_ARCHIVE},
 	{ &ui_soloWeaponPreset,		"g_soloWeaponPreset",	"1", NULL, CVAR_ARCHIVE},
 	{ &ui_soloForcePreset,		"g_soloForcePreset",	"1", NULL, CVAR_ARCHIVE},
 	{ &ui_soloCustomSaber,		"g_soloCustomSaber",	"1", NULL, CVAR_ARCHIVE},

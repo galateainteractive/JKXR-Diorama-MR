@@ -4,6 +4,34 @@ All notable Diorama MR changes will be documented in this file.
 
 ## Unreleased
 
+## 0.1.0-alpha.6 - 2026-12-03
+
+### Added
+
+- Added host-selected progressive co-op weapon and Force presets. **Balanced**
+  is now the minimum for both players, with optional explosives, full arsenal,
+  Light Master, Dark Master, and All Powers upgrades.
+
+### Fixed
+
+- Preserved the guest's diorama placement across death, mission restart, and
+  same-map game-state reloads instead of reopening into a dark or misplaced
+  scene.
+- Prevented redundant remote-character rebuilds and synchronized late-joining
+  character animation progress with the host.
+- Recalibrated observer-relative joystick orientation for host and guest after
+  respawns, map reloads, scripted camera returns, time rewinds, and player
+  discontinuities.
+- Reapplied the selected co-op weapons, ammunition, jump level, and Force
+  powers to both players after joining, death, or restart.
+
+### Changed
+
+- Removed the unsafe co-op story-default loadout. Direct co-op level starts now
+  always provide at least the balanced Level Select capabilities.
+- Updated the public package to Android version code `113` and release version
+  `0.1.0-alpha.6`.
+
 ## 0.1.0-alpha.5 - 2026-11-25
 
 ### Added

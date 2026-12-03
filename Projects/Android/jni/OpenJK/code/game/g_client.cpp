@@ -158,6 +158,43 @@ static void G_PrecacheSoloTestLoadout( void )
 	}
 }
 
+// Co-op deliberately has no "map default" option. Every preset starts with
+// the balanced kit, and the higher presets only add weapons. This keeps direct
+// campaign-map starts playable even when their normal story state would leave
+// a newly connected player without a useful inventory.
+static int G_CoopWeaponPreset( void )
+{
+	return Com_Clampi( 1, 3, gi.Cvar_VariableIntegerValue( "g_coopWeaponPreset" ) );
+}
+
+static int G_CoopForcePreset( void )
+{
+	return Com_Clampi( 1, 4, gi.Cvar_VariableIntegerValue( "g_coopForcePreset" ) );
+}
+
+static void G_PrecacheCoopLoadout( void )
+{
+	const int preset = G_CoopWeaponPreset();
+
+	G_PrecacheSoloWeapon( WP_SABER );
+	G_PrecacheSoloWeapon( WP_BLASTER_PISTOL );
+	G_PrecacheSoloWeapon( WP_BLASTER );
+	G_PrecacheSoloWeapon( WP_THERMAL );
+
+	if ( preset >= 2 )
+	{
+		G_PrecacheSoloWeapon( WP_TRIP_MINE );
+		G_PrecacheSoloWeapon( WP_DET_PACK );
+	}
+	if ( preset >= 3 )
+	{
+		for ( unsigned int i = 0; i < ARRAY_LEN( g_soloPlayerWeapons ); ++i )
+		{
+			G_PrecacheSoloWeapon( g_soloPlayerWeapons[i] );
+		}
+	}
+}
+
 static void G_GiveSoloTestWeapon( gentity_t *ent, int weapon )
 {
 	if ( !G_IsSoloPlayerWeapon( weapon ) )
@@ -231,6 +268,34 @@ static void G_ApplySoloTestLoadout( gentity_t *ent )
 	}
 
 	ent->client->ps.weapon = preferredWeapon;
+	ent->client->ps.weaponstate = WEAPON_READY;
+}
+
+static void G_ApplyCoopLoadout( gentity_t *ent )
+{
+	const int preset = G_CoopWeaponPreset();
+
+	ent->client->ps.stats[STAT_WEAPONS] = ( 1 << WP_MELEE );
+	memset( ent->client->ps.ammo, 0, sizeof( ent->client->ps.ammo ) );
+	G_GiveSoloTestWeapon( ent, WP_SABER );
+	G_GiveSoloTestWeapon( ent, WP_BLASTER_PISTOL );
+	G_GiveSoloTestWeapon( ent, WP_BLASTER );
+	G_GiveSoloTestWeapon( ent, WP_THERMAL );
+
+	if ( preset >= 2 )
+	{
+		G_GiveSoloTestWeapon( ent, WP_TRIP_MINE );
+		G_GiveSoloTestWeapon( ent, WP_DET_PACK );
+	}
+	if ( preset >= 3 )
+	{
+		for ( unsigned int i = 0; i < ARRAY_LEN( g_soloPlayerWeapons ); ++i )
+		{
+			G_GiveSoloTestWeapon( ent, g_soloPlayerWeapons[i] );
+		}
+	}
+
+	ent->client->ps.weapon = WP_SABER;
 	ent->client->ps.weaponstate = WEAPON_READY;
 }
 
@@ -327,6 +392,48 @@ static void G_ApplySoloTestForce( gentity_t *ent )
 	ent->client->ps.forcePower = ent->client->ps.forcePowerMax;
 }
 
+static void G_ApplyCoopForce( gentity_t *ent )
+{
+	const int preset = G_CoopForcePreset();
+
+	memset( ent->client->ps.forcePowerLevel, 0, sizeof( ent->client->ps.forcePowerLevel ) );
+	ent->client->ps.forcePowersKnown = 0;
+
+	// Balanced is the non-negotiable co-op baseline.
+	G_SetSoloCoreForce( ent, 2 );
+	G_SetSoloForcePower( ent, FP_SABERTHROW, 1 );
+	G_SetSoloForcePower( ent, FP_HEAL, 1 );
+	G_SetSoloForcePower( ent, FP_TELEPATHY, 1 );
+	G_SetSoloForcePower( ent, FP_GRIP, 1 );
+
+	if ( preset == 2 )
+	{
+		G_SetSoloCoreForce( ent, 3 );
+		G_SetSoloForcePower( ent, FP_HEAL, 3 );
+		G_SetSoloForcePower( ent, FP_TELEPATHY, 3 );
+		G_SetSoloForcePower( ent, FP_PROTECT, 3 );
+		G_SetSoloForcePower( ent, FP_ABSORB, 3 );
+	}
+	else if ( preset == 3 )
+	{
+		G_SetSoloCoreForce( ent, 3 );
+		G_SetSoloForcePower( ent, FP_GRIP, 3 );
+		G_SetSoloForcePower( ent, FP_LIGHTNING, 3 );
+		G_SetSoloForcePower( ent, FP_RAGE, 3 );
+		G_SetSoloForcePower( ent, FP_DRAIN, 3 );
+	}
+	else if ( preset >= 4 )
+	{
+		for ( int power = 0; power < NUM_FORCE_POWERS; ++power )
+		{
+			G_SetSoloForcePower( ent, power, 3 );
+		}
+	}
+
+	ent->client->ps.forcePowerMax = FORCE_POWER_MAX;
+	ent->client->ps.forcePower = ent->client->ps.forcePowerMax;
+}
+
 /*QUAK-ED info_player_deathmatch (1 0 1) (-16 -16 -24) (16 16 32) KEEP_PREV DROPTOFLOOR x x x STUN_BATON NOWEAPON x
 potential spawning position for deathmatch games.
 Targets will be fired when someone spawns in on them.
@@ -343,16 +450,11 @@ void SP_info_player_deathmatch(gentity_t *ent) {
 		G_PrecachePlayerSaber();	// given in ClientSpawn(), but registered before cgame starts
 	}
 
-	// A selected co-op loadout can override STUN_BATON/NOWEAPON starts, so
-	// make those weapon assets available before either client enters the map.
-	const int coopLoadout = gi.Cvar_VariableIntegerValue( "g_coopLoadout" );
-	if ( coopLoadout >= 1 && ( ent->spawnflags & 32 ) )
+	// The host's progressive co-op preset is authoritative for both players.
+	// Precache its complete kit before either client enters the map.
+	if ( gi.Cvar_VariableIntegerValue( "sv_maxclients" ) > 1 )
 	{
-		G_PrecachePlayerSaber();
-	}
-	if ( coopLoadout >= 2 )
-	{
-		RegisterItem( FindItemForWeapon( WP_BLASTER_PISTOL ) );
+		G_PrecacheCoopLoadout();
 	}
 	G_PrecacheSoloTestLoadout();
 }
@@ -2590,6 +2692,15 @@ qboolean ClientSpawn(gentity_t *ent, SavedGameJustLoaded_e eSavedGameJustLoaded 
 		//setup sabers
 		G_ReloadSaberData( ent );
 		//force power levels should already be set
+
+		// A full save reload bypasses the fresh-spawn path below. Reassert the
+		// host-selected co-op baseline so death/restart cannot restore a short
+		// jump or an incomplete inventory for either player.
+		if ( !G_SoloTestActive() && gi.Cvar_VariableIntegerValue( "sv_maxclients" ) > 1 )
+		{
+			G_ApplyCoopLoadout( ent );
+			G_ApplyCoopForce( ent );
+		}
 	}
 	else
 	{
@@ -2830,9 +2941,9 @@ qboolean ClientSpawn(gentity_t *ent, SavedGameJustLoaded_e eSavedGameJustLoaded 
 			ent->client->ps.dualSabers = qfalse;
 		}
 
-		// The host's menu selection is authoritative for both players. Keep the
-		// original scripted inventory when Story Default is selected, otherwise
-		// ensure direct level starts are immediately playable for both clients.
+		// The host's menu selection is authoritative for both players. Co-op has
+		// a balanced minimum for weapons and Force, while solo level select keeps
+		// its independent map-default and custom choices.
 		if ( G_SoloTestActive() )
 		{
 			G_ApplySoloTestLoadout( ent );
@@ -2840,19 +2951,8 @@ qboolean ClientSpawn(gentity_t *ent, SavedGameJustLoaded_e eSavedGameJustLoaded 
 		}
 		else if ( gi.Cvar_VariableIntegerValue( "sv_maxclients" ) > 1 )
 		{
-			const int coopLoadout = gi.Cvar_VariableIntegerValue( "g_coopLoadout" );
-			if ( coopLoadout >= 1 )
-			{
-				ent->client->ps.stats[STAT_WEAPONS] |= ( 1 << WP_MELEE ) | ( 1 << WP_SABER );
-				ent->client->ps.weapon = WP_SABER;
-				ent->client->ps.weaponstate = WEAPON_READY;
-			}
-			if ( coopLoadout >= 2 )
-			{
-				ent->client->ps.stats[STAT_WEAPONS] |= ( 1 << WP_BLASTER_PISTOL );
-				ent->client->ps.ammo[weaponData[WP_BLASTER_PISTOL].ammoIndex] =
-					ammoData[weaponData[WP_BLASTER_PISTOL].ammoIndex].max;
-			}
+			G_ApplyCoopLoadout( ent );
+			G_ApplyCoopForce( ent );
 		}
 
 		if ( ent->client->ps.stats[STAT_WEAPONS] & ( 1 << WP_SABER ) )

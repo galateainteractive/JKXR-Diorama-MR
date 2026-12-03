@@ -4739,12 +4739,50 @@ static qboolean CG_TabletopTransformValid(
 		transform->visualScale <= 0.20f);
 }
 
+static void CG_NormalizeTabletopMapName( const char *mapName, char *out,
+	size_t outSize )
+{
+	const char *base = mapName ? mapName : "";
+	const char *slash = strrchr(base, '/');
+	const char *backslash = strrchr(base, '\\');
+	if (slash || backslash)
+	{
+		const char *last = (!slash || (backslash && backslash > slash))
+			? backslash : slash;
+		base = last + 1;
+	}
+	Q_strncpyz(out, base, outSize);
+	char *dot = strrchr(out, '.');
+	if (dot && !Q_stricmp(dot, ".bsp"))
+	{
+		*dot = '\0';
+	}
+}
+
+static qboolean CG_TabletopMapMatches( const char *a, const char *b )
+{
+	char normalizedA[MAX_QPATH];
+	char normalizedB[MAX_QPATH];
+
+	if (!a || !a[0] || !b || !b[0])
+	{
+		return qfalse;
+	}
+	CG_NormalizeTabletopMapName(a, normalizedA, sizeof(normalizedA));
+	CG_NormalizeTabletopMapName(b, normalizedB, sizeof(normalizedB));
+	return (qboolean)(normalizedA[0] && normalizedB[0] &&
+		!Q_stricmp(normalizedA, normalizedB));
+}
+
 static void CG_SaveTabletopRoomTransform( void )
 {
 	if (!CG_TabletopTransformValid(&cg_tabletopTransform) ||
 		!cg_tabletopTransformMap[0])
 	{
-		vr->tabletop_room_transform_valid = false;
+		// A cgame restart clears the module-local transform before the new
+		// gamestate is ready. Keep the last known-good room placement until a
+		// new valid transform replaces it; otherwise a transient empty state
+		// turns a guest respawn into a permanently black tabletop view.
 		return;
 	}
 
@@ -4765,7 +4803,7 @@ static qboolean CG_RestoreTabletopRoomTransform( const char *mapName )
 {
 	if (!cg_remoteClient || !vr->tabletop_room_transform_valid ||
 		!mapName || !mapName[0] || !vr->tabletop_room_map[0] ||
-		Q_stricmp(mapName, vr->tabletop_room_map) ||
+		!CG_TabletopMapMatches(mapName, vr->tabletop_room_map) ||
 		!CG_TabletopVectorValid(vr->tabletop_room_game_anchor) ||
 		!CG_TabletopVectorValid(vr->tabletop_room_physical_anchor) ||
 		!CG_TabletopFloatValid(vr->tabletop_room_base_yaw) ||
@@ -4845,10 +4883,25 @@ void CG_ClearTabletopTransform( void )
 	vr->tabletop_can_use = false;
 	vr->tabletop_force_aim_valid = false;
 	vr->tabletop_weapon_aim_valid = false;
-	vr->tabletop_room_transform_valid = false;
-	vr->tabletop_room_map[0] = '\0';
 	++vr->tabletop_transform_serial;
 	CG_LogTabletopDirection("clear-after");
+}
+
+void CG_ForgetTabletopRoomTransform( void )
+{
+	vr->tabletop_room_transform_valid = false;
+	vr->tabletop_room_map[0] = '\0';
+}
+
+static void CG_RequestTabletopCommandYawReset( const char *event )
+{
+	// delta_angles in the incoming snapshot owns the avatar's world facing.
+	// The command yaw is only the client-side input accumulator; it must not
+	// survive a respawn, gamestate reload or camera/time discontinuity and be
+	// added to the new snapshot a second time.
+	vr->clientviewangles[YAW] = 0.0f;
+	vr->tabletop_command_yaw_reset_pending = true;
+	CG_LogTabletopDirection(event);
 }
 
 void CG_PrepareTabletopForMap( const char *mapName )
@@ -4870,6 +4923,8 @@ void CG_PrepareTabletopForMap( const char *mapName )
 		vr->tabletop_can_use = false;
 		vr->tabletop_force_aim_valid = false;
 		vr->tabletop_weapon_aim_valid = false;
+		CG_RequestTabletopCommandYawReset(
+			"remote-gamestate-command-yaw-cleared");
 		Com_Printf( "coop: preserving local tabletop transform after gamestate reload on %s\n", mapName );
 	}
 	else if ( CG_RestoreTabletopRoomTransform(mapName) )
@@ -4878,10 +4933,14 @@ void CG_PrepareTabletopForMap( const char *mapName )
 		// client state outlives that restart, so restore the guest's room-owned
 		// placement before the first frame of the rebuilt world is rendered.
 		Com_Printf( "coop: restored local tabletop transform after cgame restart on %s\n", mapName );
+		CG_RequestTabletopCommandYawReset(
+			"remote-cgame-command-yaw-cleared");
 		CG_LogTabletopDirection("remote-room-transform-restored");
 	}
 	else
 	{
+		CG_RequestTabletopCommandYawReset(
+			"map-gamestate-command-yaw-cleared");
 		CG_ClearTabletopTransform();
 	}
 
@@ -4898,30 +4957,32 @@ void CG_PrepareTabletopForMap( const char *mapName )
 
 static void CG_ResetTabletopControlFrame( const char *event )
 {
-	// delta_angles in the incoming snapshot already contains the saved
-	// player's world facing. A command yaw retained from the death/load screen
-	// or original VR would add the old facing a second time. Clear the shared
-	// copy now so this frame's tabletop anchor is correct, then ask the client
-	// input layer to clear its authoritative yaw and movement accumulator.
-	vr->clientviewangles[YAW] = 0.0f;
-	vr->tabletop_command_yaw_reset_pending = true;
-	CG_LogTabletopDirection(event);
+	CG_RequestTabletopCommandYawReset(event);
 	CG_ClearTabletopTransform();
 }
 
 void CG_ResetTabletopForRespawn( void )
 {
-	if ( cg_remoteClient && cg_tabletopTransform.initialized )
+	if ( cg_remoteClient )
 	{
-		// Respawn position/yaw arrives from the host. Clear command-space yaw,
-		// but do not move this headset's miniature to the new avatar position.
-		vr->clientviewangles[YAW] = 0.0f;
-		vr->tabletop_command_yaw_reset_pending = true;
-		cg_tabletopTransform.playerStateValid = qfalse;
-		cg_tabletopTransform.gestureActive = qfalse;
-		CG_LogTabletopDirection("remote-respawn-transform-preserved");
-		Com_Printf( "coop: preserving local tabletop transform across guest respawn\n" );
-		return;
+		if ( !cg_tabletopTransform.initialized )
+		{
+			const char *mapName = cg_tabletopTransformMap[0]
+				? cg_tabletopTransformMap : cgs.mapname;
+			CG_RestoreTabletopRoomTransform(mapName);
+		}
+		if ( cg_tabletopTransform.initialized )
+		{
+			// Respawn position/yaw arrives from the host. Clear command-space yaw,
+			// but do not move this headset's miniature to the new avatar position.
+			CG_RequestTabletopCommandYawReset(
+				"remote-respawn-command-yaw-cleared");
+			cg_tabletopTransform.playerStateValid = qfalse;
+			cg_tabletopTransform.gestureActive = qfalse;
+			CG_LogTabletopDirection("remote-respawn-transform-preserved");
+			Com_Printf( "coop: preserving local tabletop transform across guest respawn\n" );
+			return;
+		}
 	}
 	CG_ResetTabletopControlFrame("respawn-command-yaw-cleared");
 }
@@ -5132,6 +5193,8 @@ static void CG_UpdateTabletopTransform( void )
 			playerDiscontinuity ? "player-state" : "",
 			cg_tabletopTransform.resumeResetPending ? "camera" : "",
 			timeRewind ? "time-rewind" : "" );
+		CG_RequestTabletopCommandYawReset(
+			"remote-discontinuity-command-yaw-cleared");
 		cg_tabletopTransform.resumeResetPending = qfalse;
 		cg_tabletopTransform.gestureActive = qfalse;
 	}
@@ -5149,6 +5212,8 @@ static void CG_UpdateTabletopTransform( void )
 		{
 			CG_LogTabletopDirection("time-rewind");
 		}
+		CG_RequestTabletopCommandYawReset(
+			"host-discontinuity-command-yaw-cleared");
 		CG_ResetTabletopTransform();
 	}
 
